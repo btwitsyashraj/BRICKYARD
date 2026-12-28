@@ -1,0 +1,6 @@
+{
+  "name": "Brickyard",
+  "description": "Create, playtest, and launch playable 3D blocky games directly in the browser.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

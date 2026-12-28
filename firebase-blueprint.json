@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private creator profile document stored under the authenticated user's UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "avatarColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "maxLength": 7
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "Game": {
+      "title": "Game",
+      "description": "A user-created 3D blocky world that can be saved as a draft or launched publicly.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "genre": {
+          "type": "string",
+          "enum": ["obby", "arena", "adventure", "sandbox"]
+        },
+        "skyTheme": {
+          "type": "string",
+          "enum": ["daylight", "sunset", "alpine", "mint"]
+        },
+        "coverPreset": {
+          "type": "string",
+          "enum": ["skyline", "lava", "sprint", "castle", "sunset", "blueprint"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"]
+        },
+        "creatorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "blocks": {
+          "type": "array",
+          "description": "Bounded list of up to 160 3D world blocks stored as native maps."
+        },
+        "playsCount": {
+          "type": "integer"
+        },
+        "likesCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "genre",
+        "skyTheme",
+        "coverPreset",
+        "status",
+        "creatorId",
+        "creatorName",
+        "blocks",
+        "playsCount",
+        "likesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameLike": {
+      "title": "GameLike",
+      "description": "Per-user like marker doc under a game to prevent duplicate likes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "gameId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile documents isolated per UID."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/Game" },
+      "description": "Draft and published 3D blocky games created in Brickyard Studio."
+    },
+    "/games/{gameId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/GameLike" },
+      "description": "Individual user like documents synchronized atomically with likesCount."
+    }
+  }
+}

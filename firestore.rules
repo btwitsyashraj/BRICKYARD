@@ -1,0 +1,218 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'avatarColor', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'avatarColor', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.avatarColor is string
+        && data.avatarColor.size() == 7
+        && data.avatarColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBlockItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'type', 'x', 'y', 'z', 'sx', 'sy', 'sz', 'rotY', 'color'])
+        && item.keys().hasOnly(['id', 'type', 'x', 'y', 'z', 'sx', 'sy', 'sz', 'rotY', 'color'])
+        && item.id is string
+        && item.id.size() >= 1
+        && item.id.size() <= 64
+        && item.type in ['platform', 'ramp', 'bounce', 'lava', 'checkpoint', 'coin', 'tree', 'arch', 'spawn', 'goal']
+        && item.x is number && item.x >= -120 && item.x <= 120
+        && item.y is number && item.y >= -20 && item.y <= 120
+        && item.z is number && item.z >= -120 && item.z <= 120
+        && item.sx is number && item.sx >= 0.4 && item.sx <= 40
+        && item.sy is number && item.sy >= 0.2 && item.sy <= 30
+        && item.sz is number && item.sz >= 0.4 && item.sz <= 40
+        && item.rotY is number && item.rotY >= -360 && item.rotY <= 360
+        && item.color is string && item.color.size() == 7 && item.color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'genre', 'skyTheme', 'coverPreset',
+          'status', 'creatorId', 'creatorName', 'blocks', 'playsCount', 'likesCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'genre', 'skyTheme', 'coverPreset',
+          'status', 'creatorId', 'creatorName', 'blocks', 'playsCount', 'likesCount',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == gameId && isValidId(data.id)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 60
+        && data.description is string && data.description.size() <= 280
+        && data.genre in ['obby', 'arena', 'adventure', 'sandbox']
+        && data.skyTheme in ['daylight', 'sunset', 'alpine', 'mint']
+        && data.coverPreset in ['skyline', 'lava', 'sprint', 'castle', 'sunset', 'blueprint']
+        && data.status in ['draft', 'published']
+        && data.creatorId is string && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 60
+        && data.blocks is list && data.blocks.size() <= 160
+        && (data.blocks.size() == 0 || isValidBlockItem(data.blocks[0]))
+        && data.playsCount is int && data.playsCount >= 0
+        && data.likesCount is int && data.likesCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameLike(data, gameId, userId) {
+      return data.keys().hasAll(['userId', 'gameId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'gameId', 'createdAt'])
+        && data.userId is string && data.userId == userId && data.userId == request.auth.uid
+        && data.gameId is string && data.gameId == gameId && isValidId(data.gameId)
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Private User Profiles (PII Isolation) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'avatarColor', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+    }
+
+    // ---- Games Catalog & Studio Creations ----
+    match /games/{gameId} {
+      allow get: if isValidId(gameId) && (
+        existing().status == 'published'
+        || (isSignedIn() && existing().creatorId == request.auth.uid)
+      );
+
+      // Query Enforcer: strictly evaluates resource.data
+      allow list: if existing().status == 'published'
+        || (isSignedIn() && existing().creatorId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(gameId)
+        && isValidGame(incoming(), gameId)
+        && incoming().creatorId == request.auth.uid
+        && incoming().playsCount == 0
+        && incoming().likesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(gameId)
+        && isValidGame(incoming(), gameId)
+        && incoming().id == existing().id
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Creator edits / publishes / unpublishes game
+          (
+            existing().creatorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'genre', 'skyTheme', 'coverPreset',
+              'status', 'creatorName', 'blocks', 'updatedAt'
+            ])
+          )
+          // Action 2: Authenticated player increments playsCount by exactly 1 on a published game
+          || (
+            existing().status == 'published'
+            && incoming().playsCount == existing().playsCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['playsCount', 'updatedAt'])
+          )
+          // Action 3: Atomic like increment paired with creating /games/{gameId}/likes/{uid}
+          || (
+            existing().status == 'published'
+            && incoming().likesCount == existing().likesCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && !exists(/databases/$(database)/documents/games/$(gameId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/games/$(gameId)/likes/$(request.auth.uid))
+          )
+          // Action 4: Atomic unlike decrement paired with deleting /games/{gameId}/likes/{uid}
+          || (
+            existing().status == 'published'
+            && existing().likesCount > 0
+            && incoming().likesCount == existing().likesCount - 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && exists(/databases/$(database)/documents/games/$(gameId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/games/$(gameId)/likes/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(gameId)
+        && existing().creatorId == request.auth.uid;
+
+      // ---- Per-User Like Markers (Atomic Sync with Parent likesCount) ----
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(gameId) && isValidId(userId) && userId == request.auth.uid;
+        allow list: if false;
+        allow create: if isVerified()
+          && isValidId(gameId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidGameLike(incoming(), gameId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/games/$(gameId))
+          && get(/databases/$(database)/documents/games/$(gameId)).data.status == 'published'
+          && getAfter(/databases/$(database)/documents/games/$(gameId)).data.likesCount == get(/databases/$(database)/documents/games/$(gameId)).data.likesCount + 1;
+        allow update: if false;
+        allow delete: if isVerified()
+          && isValidId(gameId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && exists(/databases/$(database)/documents/games/$(gameId))
+          && getAfter(/databases/$(database)/documents/games/$(gameId)).data.likesCount == get(/databases/$(database)/documents/games/$(gameId)).data.likesCount - 1;
+      }
+    }
+  }
+}
